@@ -1,0 +1,58 @@
+"""原生内置的多机器人对话协调与私聊防抖模块（整合自 astrbot_plugin_bot_dialogue）。"""
+from .coordinator import DialogueCoordinator, extract_plain_text
+from .helpers import (
+    MARK_AGGREGATED,
+    MARK_EXPLICIT_TRIGGER,
+    MARK_FRAGMENT_COUNT,
+    MARK_GCP_BYPASS,
+    MARK_HISTORY_SAVED,
+    MARK_PEER_BOT,
+    MARK_PROCESSING_TOKEN,
+    MARK_REPLY_RECORDED,
+    MARK_SILENT_STOP,
+    MARK_STOP_REASON,
+    TOOL_NAME,
+    apply_luoxi_segment_compat,
+    hide_tool_from_request,
+    notify_silent_stop,
+    persist_private_user_message,
+    record_group_message_cache,
+)
+from .logic import (
+    NO_REPLY_SENTINEL,
+    analyze_group_addressing,
+    build_dialogue_guidance,
+    canonical_scope,
+    is_sentinel_no_reply,
+    strip_sentinel,
+)
+from .settings import BOT_DIALOGUE_KEY_MAP, Settings
+
+__all__ = [
+    "BOT_DIALOGUE_KEY_MAP",
+    "DialogueCoordinator",
+    "MARK_AGGREGATED",
+    "MARK_EXPLICIT_TRIGGER",
+    "MARK_FRAGMENT_COUNT",
+    "MARK_GCP_BYPASS",
+    "MARK_HISTORY_SAVED",
+    "MARK_PEER_BOT",
+    "MARK_PROCESSING_TOKEN",
+    "MARK_REPLY_RECORDED",
+    "MARK_SILENT_STOP",
+    "MARK_STOP_REASON",
+    "NO_REPLY_SENTINEL",
+    "Settings",
+    "TOOL_NAME",
+    "analyze_group_addressing",
+    "apply_luoxi_segment_compat",
+    "build_dialogue_guidance",
+    "canonical_scope",
+    "extract_plain_text",
+    "hide_tool_from_request",
+    "is_sentinel_no_reply",
+    "notify_silent_stop",
+    "persist_private_user_message",
+    "record_group_message_cache",
+    "strip_sentinel",
+]

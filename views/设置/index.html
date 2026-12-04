@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>互动中枢 · 设置</title>
+  <link rel="stylesheet" href="./style.css?v=1.0.0">
+  <script defer src="./app.js?v=1.0.0"></script>
+</head>
+<body>
+<main>
+  <header class="topbar">
+    <div class="brand">
+      <h1>互动中枢</h1>
+      <p id="page-subtitle">正在加载设置…</p>
+    </div>
+    <div class="actions">
+      <button id="reload" type="button" class="btn-ghost">刷新</button>
+      <button id="save" type="button" class="btn-primary" disabled>保存并应用</button>
+    </div>
+  </header>
+
+  <section class="toolbar" aria-label="页面切换与搜索">
+    <div id="page-tabs" class="tabs" role="tablist"></div>
+    <div class="search-wrap">
+      <input id="search" type="search" placeholder="搜索设置名称、说明或键名…">
+      <button id="clear-search" type="button" class="btn-clear" hidden aria-label="清空搜索">×</button>
+    </div>
+  </section>
+
+  <p id="notice" role="status" hidden></p>
+
+  <div id="adv-banner" class="banner" hidden>
+    <span>以下为进阶微调与详细文案参数，日常保持默认即可；点击对应分类展开修改。</span>
+    <div class="banner-actions">
+      <button id="expand-all" type="button" class="btn-mini">全部展开</button>
+      <button id="collapse-all" type="button" class="btn-mini">全部收起</button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <aside id="toc-panel" class="toc" aria-label="快捷目录">
+      <div class="toc-title">本页分类</div>
+      <nav id="toc-list"></nav>
+    </aside>
+    <div id="content" class="content"></div>
+  </div>
+</main>
+</body>
+</html>
