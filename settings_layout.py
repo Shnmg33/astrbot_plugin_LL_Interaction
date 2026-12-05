@@ -1,4 +1,4 @@
-"""互动中枢 v0.5.0 双页（基础设置 / 高级设置）布局、白话文案、友好控件与关联校验规则。"""
+"""互动中枢 v1.0.1 双页（基础设置 / 高级设置）布局、白话文案、友好控件与关联校验规则。"""
 import re
 
 from .config_ui import is_removed_key
@@ -117,6 +117,8 @@ BASIC_LAYOUT = {
         "bot_dialogue_disable_segment_in_private",
         "bot_dialogue_enable_group",
         "bot_dialogue_bypass_gcp",
+        "bot_dialogue_group_max_consecutive_turns",
+        "bot_dialogue_group_cooldown_seconds",
         "bot_dialogue_aggregate_all_private",
         "bot_dialogue_debounce_seconds",
         "bot_dialogue_enable_autonomous_stop",
@@ -278,8 +280,10 @@ LABELS = {
     "bot_dialogue_group_human_interrupt_mode": "群内人类插话处理策略",
     "bot_dialogue_loop_break_threshold": "相似短句复读破环阈值（次）",
     "bot_dialogue_farewell_pingpong_limit": "连续纯告别/客套附和上限（轮）",
-    "bot_dialogue_max_consecutive_turns": "连续互聊硬轮次上限（0=不限）",
-    "bot_dialogue_loop_cooldown_seconds": "触发熔断后的冷却时长（秒）",
+    "bot_dialogue_group_max_consecutive_turns": "群聊双机连续互聊轮次上限（0=不限）",
+    "bot_dialogue_group_cooldown_seconds": "群聊触发上限/熔断后冷却时长（秒）",
+    "bot_dialogue_max_consecutive_turns": "私聊双机连续互聊轮次上限（0=不限）",
+    "bot_dialogue_loop_cooldown_seconds": "私聊触发熔断后的冷却时长（秒）",
     "bot_dialogue_priority": "入站协调处理器优先级",
     "bot_dialogue_debug_log": "输出多机器人协调详细日志",
     "shutup_require_admin": "仅管理员可用闭嘴/睡觉指令",
@@ -359,8 +363,10 @@ NOTES = {
     "bot_dialogue_group_human_interrupt_mode": "双机在群里聊着天时，如果有人类群友插话该如何处理。",
     "bot_dialogue_loop_break_threshold": "连续出现几轮高度相似的短消息时触发复读破环。",
     "bot_dialogue_farewell_pingpong_limit": "连续多少轮纯告别或礼貌附和短句（如晚安/嗯嗯/好哒）时自动静默结束。",
-    "bot_dialogue_max_consecutive_turns": "连续来回多少轮强制休息一次；0 表示不设硬上限，完全交给模型自主决定。",
-    "bot_dialogue_loop_cooldown_seconds": "触发熔断后的冷静时长（秒）；期间若对方抛出明显新话题会自动破冰恢复。",
+    "bot_dialogue_group_max_consecutive_turns": "群聊中与对端机器人连续来回达到此次数后自动收尾并进入冷静期，防止双机刷屏；0 表示不设硬上限。",
+    "bot_dialogue_group_cooldown_seconds": "群聊达到连聊上限或触发熔断后的冷却秒数（如 900 秒 = 15 分钟）；冷却期间对端消息仅记录群上下文不触发回复，不影响与人类群友正常聊天。",
+    "bot_dialogue_max_consecutive_turns": "私聊中连续来回多少轮强制休息一次；0 表示私聊不设硬上限，完全交给模型自主决定。",
+    "bot_dialogue_loop_cooldown_seconds": "私聊触发熔断后的冷静时长（秒）；期间若对方抛出明显新话题会自动破冰恢复。",
     "bot_dialogue_priority": "入站消息聚合钩子的优先级，默认 5000，一般无需改动。",
     "bot_dialogue_debug_log": "开启后在容器日志输出聚合、放行、静默停话等调试信息。",
     "shutup_require_admin": "关闭时群里所有人都可以用「闭嘴 / 说话 / 睡觉 / 醒醒」控制本会话；开启后仅 AstrBot 管理员可操作。",
@@ -400,6 +406,8 @@ DEPENDENCIES = {
     "bot_dialogue_disable_segment_in_private": "bot_dialogue_enable_private",
     "bot_dialogue_aggregate_all_private": "bot_dialogue_enable_private",
     "bot_dialogue_bypass_gcp": "bot_dialogue_enable_group",
+    "bot_dialogue_group_max_consecutive_turns": "bot_dialogue_enable_group",
+    "bot_dialogue_group_cooldown_seconds": "bot_dialogue_enable_group",
     "bot_dialogue_group_pair_ttl_seconds": "bot_dialogue_enable_group",
     "bot_dialogue_group_human_interrupt_mode": "bot_dialogue_enable_group",
     "bot_dialogue_loop_break_threshold": "bot_dialogue_enable_loop_breaker",

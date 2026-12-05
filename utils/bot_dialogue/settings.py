@@ -29,6 +29,8 @@ BOT_DIALOGUE_KEY_MAP: dict[str, str] = {
     "farewell_pingpong_limit": "bot_dialogue_farewell_pingpong_limit",
     "max_consecutive_turns": "bot_dialogue_max_consecutive_turns",
     "loop_cooldown_seconds": "bot_dialogue_loop_cooldown_seconds",
+    "group_max_consecutive_turns": "bot_dialogue_group_max_consecutive_turns",
+    "group_cooldown_seconds": "bot_dialogue_group_cooldown_seconds",
     "priority": "bot_dialogue_priority",
     "debug_log": "bot_dialogue_debug_log",
 }
@@ -115,6 +117,8 @@ class Settings:
     farewell_pingpong_limit: int = 2
     max_consecutive_turns: int = 0
     loop_cooldown_seconds: float = 1800.0
+    group_max_consecutive_turns: int = 15
+    group_cooldown_seconds: float = 900.0
 
     priority: int = 5000
     debug_log: bool = False
@@ -153,6 +157,8 @@ class Settings:
             farewell_pingpong_limit=_int(cfg, "farewell_pingpong_limit", 2, 1, 10),
             max_consecutive_turns=_int(cfg, "max_consecutive_turns", 0, 0, 500),
             loop_cooldown_seconds=_float(cfg, "loop_cooldown_seconds", 1800.0, 10.0, 7200.0),
+            group_max_consecutive_turns=_int(cfg, "group_max_consecutive_turns", 15, 0, 500),
+            group_cooldown_seconds=_float(cfg, "group_cooldown_seconds", 900.0, 10.0, 7200.0),
             priority=_int(cfg, "priority", 5000, 0, 1000000),
             debug_log=_bool(cfg, "debug_log", False),
         )

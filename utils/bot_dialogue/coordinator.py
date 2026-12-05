@@ -167,11 +167,43 @@ class DialogueCoordinator:
         for key in stale[:128]:
             self.slots.pop(key, None)
 
+    def _reset_slot_if_expired_or_idle(self, slot: DialogueSlot, now: float) -> None:
+        """冷却期自然结束或安静超过 15 分钟后，自动清零连续互聊计数，开启新一轮话题。"""
+        if slot.cooldown_until > 0.0 and now >= slot.cooldown_until:
+            slot.cooldown_until = 0.0
+            slot.consecutive_turns = 0
+            slot.consecutive_similar = 0
+            slot.consecutive_farewell = 0
+            slot.recent_peer_texts.clear()
+            slot.recent_self_texts.clear()
+            return
+        if slot.last_activity_at and (now - slot.last_activity_at) > 900:
+            slot.consecutive_turns = 0
+            slot.consecutive_similar = 0
+            slot.consecutive_farewell = 0
+            slot.recent_peer_texts.clear()
+            slot.recent_self_texts.clear()
+
     def is_group_pair_active(self, scope: str, peer_id: str) -> bool:
         slot = self.slots.get((scope, str(peer_id)))
         if slot is None or slot.paused:
             return False
-        return slot.pair_active_until > self._clock()
+        now = self._clock()
+        if slot.is_group and slot.cooldown_until > now:
+            return False
+        return slot.pair_active_until > now
+
+    def is_group_peer_cooling(self, scope: str, peer_id: str) -> bool:
+        """群聊中对端机器人是否正处于硬上限/熔断冷却期（防止被读空气或注意力名单重新捞起）。"""
+        slot = self.slots.get((scope, str(peer_id)))
+        if slot is None or not slot.is_group or slot.paused:
+            return False
+        now = self._clock()
+        if slot.cooldown_until > now:
+            return True
+        if slot.cooldown_until > 0.0 and now >= slot.cooldown_until:
+            self._reset_slot_if_expired_or_idle(slot, now)
+        return False
 
     def is_slot_busy(self, scope: str, peer_id: str) -> bool:
         slot = self.slots.get((scope, str(peer_id)))
@@ -180,8 +212,30 @@ class DialogueCoordinator:
     def activate_group_pair(self, scope: str, peer_id: str) -> None:
         slot = self.get_slot(scope, peer_id, is_group=True)
         now = self._clock()
+        if slot.cooldown_until > now:
+            return
         slot.pair_active_until = now + self.settings.group_pair_ttl_seconds
         slot.last_activity_at = now
+
+    def record_untracked_group_reply(self, scope: str, peer_id: str, reply_text: str = "") -> None:
+        """群聊经普通读空气（未走防抖批次）回复对端机器人时，也计入连续互聊轮次与护栏。"""
+        slot = self.get_slot(scope, peer_id, is_group=True)
+        now = self._clock()
+        if slot.cooldown_until > now:
+            return
+        self._reset_slot_if_expired_or_idle(slot, now)
+        slot.last_activity_at = now
+        slot.consecutive_turns += 1
+        if reply_text.strip():
+            slot.recent_self_texts.append(reply_text.strip())
+            slot.recent_self_texts = slot.recent_self_texts[-6:]
+        group_max = self.settings.group_max_consecutive_turns
+        if group_max > 0 and slot.consecutive_turns >= group_max:
+            slot.cooldown_until = now + self.settings.group_cooldown_seconds
+            slot.pair_active_until = 0.0
+            slot.last_stop_reason = f"group_max_turns({group_max})"
+        else:
+            slot.pair_active_until = now + self.settings.group_pair_ttl_seconds
 
     def deactivate_group_pair(self, scope: str, peer_id: str, reason: str = "") -> None:
         slot = self.slots.get((scope, str(peer_id)))
@@ -287,17 +341,19 @@ class DialogueCoordinator:
             return ""
         now = self._clock()
 
-        # 若距离上次互动已经安静超过 15 分钟，自动重置连续计数，视为新一轮话题
-        if slot.last_activity_at and (now - slot.last_activity_at) > 900:
-            slot.consecutive_turns = 0
-            slot.consecutive_similar = 0
-            slot.consecutive_farewell = 0
-            slot.recent_peer_texts.clear()
-            slot.recent_self_texts.clear()
+        # 若冷却已到期或距离上次互动安静超过 15 分钟，自动重置连续计数，视为新一轮话题
+        self._reset_slot_if_expired_or_idle(slot, now)
 
-        # 1. 如果处于熔断冷却期：仅允许明显的新长话题破冰，短客套静默吸收
+        cooldown_sec = (
+            self.settings.group_cooldown_seconds
+            if slot.is_group
+            else self.settings.loop_cooldown_seconds
+        )
+
+        # 1. 如果处于熔断/硬上限冷却期：
+        #    群聊严格静默至冷却结束（禁止长句自动破冰）；私聊保留长句新话题破冰
         if slot.cooldown_until > now:
-            if is_substantive_new_topic(merged_text, has_media=has_media):
+            if not slot.is_group and is_substantive_new_topic(merged_text, has_media=has_media):
                 slot.cooldown_until = 0.0
                 slot.consecutive_turns = 0
                 slot.consecutive_similar = 0
@@ -305,10 +361,17 @@ class DialogueCoordinator:
             else:
                 return "cooldown_silent"
 
-        # 2. 可选硬上限（默认 0 不限制）
-        if self.settings.max_consecutive_turns > 0 and slot.consecutive_turns >= self.settings.max_consecutive_turns:
-            slot.cooldown_until = now + self.settings.loop_cooldown_seconds
-            slot.last_stop_reason = f"max_turns({self.settings.max_consecutive_turns})"
+        # 2. 连续互聊硬轮次上限（群聊与私聊分别配置，0=不限）
+        turn_limit = (
+            self.settings.group_max_consecutive_turns
+            if slot.is_group
+            else self.settings.max_consecutive_turns
+        )
+        if turn_limit > 0 and slot.consecutive_turns >= turn_limit:
+            slot.cooldown_until = now + cooldown_sec
+            slot.last_stop_reason = (
+                f"group_max_turns({turn_limit})" if slot.is_group else f"max_turns({turn_limit})"
+            )
             return slot.last_stop_reason
 
         if not self.settings.enable_loop_breaker:
@@ -322,7 +385,7 @@ class DialogueCoordinator:
             elif slot.consecutive_farewell > 0:
                 slot.consecutive_farewell += 1
             if slot.consecutive_farewell >= self.settings.farewell_pingpong_limit:
-                slot.cooldown_until = now + self.settings.loop_cooldown_seconds
+                slot.cooldown_until = now + cooldown_sec
                 slot.last_stop_reason = f"farewell_pingpong({slot.consecutive_farewell})"
                 return slot.last_stop_reason
         else:
@@ -341,7 +404,7 @@ class DialogueCoordinator:
             else:
                 slot.consecutive_similar = 0
             if slot.consecutive_similar >= self.settings.loop_break_threshold:
-                slot.cooldown_until = now + self.settings.loop_cooldown_seconds
+                slot.cooldown_until = now + cooldown_sec
                 slot.last_stop_reason = f"repeat_loop({slot.consecutive_similar})"
                 return slot.last_stop_reason
         else:
@@ -548,7 +611,13 @@ class DialogueCoordinator:
             slot.recent_self_texts.append(reply_text.strip())
             slot.recent_self_texts = slot.recent_self_texts[-6:]
         if is_group:
-            slot.pair_active_until = now + self.settings.group_pair_ttl_seconds
+            group_max = self.settings.group_max_consecutive_turns
+            if group_max > 0 and slot.consecutive_turns >= group_max:
+                slot.cooldown_until = now + self.settings.group_cooldown_seconds
+                slot.pair_active_until = 0.0
+                slot.last_stop_reason = f"group_max_turns({group_max})"
+            else:
+                slot.pair_active_until = now + self.settings.group_pair_ttl_seconds
         self.finish_processing(scope, peer_id, token=token)
 
     def record_autonomous_stop(

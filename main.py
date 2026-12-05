@@ -282,7 +282,7 @@ from .utils.content_filter import ContentFilterManager  # 🆕 v1.2.0: AI回复�
     "astrbot_plugin_group_chat_plus",
     "Shnmg33",
     "互动中枢：群聊读空气、唤醒词、群冷场主动找话题、戳一戳互动、多机器人对话协调与会话闭嘴休眠控制",
-    "v1.0.0",
+    "v1.0.1",
     "",
 )
 class ChatPlus(Star):
@@ -9365,7 +9365,10 @@ class ChatPlus(Star):
         _gww_extra_count = 0  # 🔧 等待窗口收集的额外消息数（用于注意力机制补偿）
         _gww_window_token = 0  # 🔧 窗口令牌（0=无窗口），用于决策AI不回复时精确转换
         _gww_can_open = True  # 默认允许开启窗口
-        if poke_info_for_probability is not None:
+        # === INTERACTION_HUB_V101 ===
+        if event.get_extra("_bot_dialogue_aggregated", False):
+            _gww_can_open = False  # 多机器人协调器已完成防抖聚合，跳过重复等待窗口
+        elif poke_info_for_probability is not None:
             _gww_can_open = False  # 戳一戳永远不开窗口（无论 poke_mode 如何设置）
         elif is_at_message and self.group_wait_window_at_mode in (
             "immediate",
@@ -14093,7 +14096,7 @@ class ChatPlus(Star):
         bd = getattr(self, "_bot_dialogue_settings", None)
         if bd is not None:
             logger.info(
-                "[互动中枢] v1.0.0 多机器人协调已就绪 | enabled=%s | peer_bots=%d | private=%s | group=%s | debounce=%.1fs | priority=%d",
+                "[互动中枢] v1.0.1 多机器人协调已就绪 | enabled=%s | peer_bots=%d | private=%s | group=%s | debounce=%.1fs | priority=%d",
                 bd.enabled,
                 len(bd.peer_bot_ids),
                 bd.enable_private,
@@ -14103,7 +14106,7 @@ class ChatPlus(Star):
             )
         if shutup_ctrl is not None:
             logger.info(
-                "[互动中枢] v1.0.0 会话闭嘴/休眠控制已就绪 | require_admin=%s | group_card=%s | priority=%d",
+                "[互动中枢] v1.0.1 会话闭嘴/休眠控制已就绪 | require_admin=%s | group_card=%s | priority=%d",
                 shutup_ctrl.settings.require_admin,
                 shutup_ctrl.settings.group_card_enabled,
                 shutup_ctrl.settings.priority,
@@ -14155,7 +14158,7 @@ class ChatPlus(Star):
 
         if act in ('帮助', 'help'):
             yield event.plain_result(
-                '【互动中枢 v1.0.0 指令一览】\n'
+                '【互动中枢 v1.0.1 指令一览】\n'
                 '1. 中枢与维护（带 /）：\n'
                 '  · /中枢（或 /互动中枢）：查看状态总览\n'
                 '  · /中枢 重置本群：清本群读空气缓存与截止点（仅管理员，免重启）\n'
@@ -14236,7 +14239,7 @@ class ChatPlus(Star):
             if rows:
                 bd_detail = '｜本会话活跃 ' + str(len(rows)) + ' 路'
         yield event.plain_result(
-            '互动中枢（v1.0.0）\n'
+            '互动中枢（v1.0.1）\n'
             + '当前会话闭嘴/休眠：' + shutup_state + '\n'
             + '群聊读空气：' + ('开启' if self.enable_group_chat else '关闭')
             + ('（群友连发等待：开启）' if self.enable_group_wait_window else '') + '\n'
@@ -14974,6 +14977,20 @@ class ChatPlus(Star):
                     coord.pause_group_pairs_for_human(scope)
                 return
 
+            if coord.is_group_peer_cooling(scope, sender_id):
+                from .utils.bot_dialogue import extract_plain_text as _bd_extract_plain_text
+
+                record_group_message_cache(self, event, _bd_extract_plain_text(event))
+                event.should_call_llm(False)
+                event.stop_event()
+                if bd.debug_log:
+                    logger.info(
+                        "[互动中枢:bot-dialogue] 群聊对端处于冷却期，仅记录群缓存不回复 | scope=%s | peer=%s",
+                        scope,
+                        sender_id,
+                    )
+                return
+
             targets_self, targets_other = analyze_group_addressing(
                 event.get_messages(),
                 self_id,
@@ -15284,7 +15301,7 @@ class ChatPlus(Star):
                 token=token,
             )
         elif not is_private and is_peer and reply_text:
-            coord.activate_group_pair(scope, sender_id)
+            coord.record_untracked_group_reply(scope, sender_id, reply_text)
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("botchat", alias={"双机对话"})
@@ -15309,6 +15326,7 @@ class ChatPlus(Star):
                 f"对端机器人 ID：{peers}",
                 f"聚合参数：静默 {bd.debounce_seconds:.1f}s / 宽限 +{bd.incomplete_grace_seconds:.1f}s / 上限 {bd.max_wait_seconds:.1f}s",
                 f"私聊协同：{'开' if bd.enable_private else '关'}（普通私聊合并：{'开' if bd.aggregate_all_private else '关'}）｜群聊连聊：{'开' if bd.enable_group else '关'}｜私聊免分段：{'开' if bd.disable_segment_in_private_bot_chat else '关'}",
+                f"群聊护栏：上限 {bd.group_max_consecutive_turns or '不限'} 轮 / 冷却 {int(bd.group_cooldown_seconds)}s｜私聊上限：{bd.max_consecutive_turns or '不限'} 轮",
             ]
             if not rows:
                 lines.append("当前会话暂无活跃的多机器人对话状态。")

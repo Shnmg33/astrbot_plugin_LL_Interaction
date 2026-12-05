@@ -2,5 +2,5 @@ name: astrbot_plugin_group_chat_plus
 display_name: 互动中枢
 author: Shnmg33
 desc: 互动中枢：群聊读空气、唤醒词、群冷场主动找话题、戳一戳互动、多机器人对话协调与会话闭嘴休眠控制
-version: v1.0.0
+version: v1.0.1
 repo: https://github.com/Shnmg33/astrbot_plugin_group_chat_plus

@@ -1,4 +1,4 @@
-"""互动中枢 v0.5.0 原生 AstrBot 双页设置页（唤醒词、多机器人协调、会话闭嘴休眠与 2 项模型双向同步）。"""
+"""互动中枢 v1.0.1 原生 AstrBot 双页设置页（唤醒词、多机器人协调、会话闭嘴休眠与 2 项模型双向同步）。"""
 import asyncio
 import copy
 import hashlib
@@ -87,8 +87,10 @@ EXTRA_SCHEMA_DEFAULTS = {
     "bot_dialogue_enable_loop_breaker": {"type": "bool", "default": True, "description": "开启客套/复读死循环自动熔断"},
     "bot_dialogue_loop_break_threshold": {"type": "int", "default": 3, "min": 2, "max": 10, "description": "相似短句复读破环阈值（次）"},
     "bot_dialogue_farewell_pingpong_limit": {"type": "int", "default": 2, "min": 1, "max": 10, "description": "连续纯告别/客套附和上限（轮）"},
-    "bot_dialogue_max_consecutive_turns": {"type": "int", "default": 0, "min": 0, "max": 500, "description": "连续互聊硬轮次上限（0=不限）"},
-    "bot_dialogue_loop_cooldown_seconds": {"type": "float", "default": 1800.0, "min": 10.0, "max": 7200.0, "description": "触发熔断后的冷却时长（秒）"},
+    "bot_dialogue_group_max_consecutive_turns": {"type": "int", "default": 15, "min": 0, "max": 500, "description": "群聊双机连续互聊轮次上限（0=不限）"},
+    "bot_dialogue_group_cooldown_seconds": {"type": "float", "default": 900.0, "min": 10.0, "max": 7200.0, "description": "群聊触发上限/熔断后冷却时长（秒）"},
+    "bot_dialogue_max_consecutive_turns": {"type": "int", "default": 0, "min": 0, "max": 500, "description": "私聊双机连续互聊轮次上限（0=不限）"},
+    "bot_dialogue_loop_cooldown_seconds": {"type": "float", "default": 1800.0, "min": 10.0, "max": 7200.0, "description": "私聊触发熔断后的冷却时长（秒）"},
     "bot_dialogue_priority": {"type": "int", "default": 5000, "min": 0, "max": 1000000, "description": "入站协调处理器优先级"},
     "bot_dialogue_debug_log": {"type": "bool", "default": False, "description": "输出多机器人协调详细日志"},
     "shutup_require_admin": {"type": "bool", "default": False, "description": "仅管理员可用闭嘴/睡觉指令"},
