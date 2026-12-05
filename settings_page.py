@@ -1,4 +1,4 @@
-"""互动中枢 v1.0.1 原生 AstrBot 双页设置页（唤醒词、多机器人协调、会话闭嘴休眠与 2 项模型双向同步）。"""
+"""互动中枢 v1.1.0 原生 AstrBot 双页设置页（频度快捷预设、唤醒词、多机器人协调、会话闭嘴休眠与 2 项模型双向同步）。"""
 import asyncio
 import copy
 import hashlib
@@ -28,9 +28,10 @@ from .settings_layout import (
     locate,
     widget_kind,
 )
+from .utils.frequency_presets import public_presets
 from .utils.wake_words import extract_plain_keywords, normalize_wake_words_list
 
-NAME = "astrbot_plugin_group_chat_plus"
+NAME = "astrbot_plugin_LL_Interaction"
 DISPLAY_NAME = "互动中枢"
 SCHEMA = json.loads(Path(__file__).with_name("settings_schema.json").read_text(encoding="utf-8"))
 COMMON = {
@@ -402,6 +403,7 @@ class SettingsPage:
                 "fields": fields_data,
                 "providers": sorted(set(providers)),
                 "calendar_connected": cal_connected,
+                "frequency_presets": public_presets(),
             }
         )
 

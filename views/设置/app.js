@@ -129,6 +129,112 @@ function decodeWidget(field, raw) {
   return String(raw ?? "");
 }
 
+function sameFieldValue(a, b) {
+  if (typeof a === "boolean" || typeof b === "boolean") return a === b;
+  if (typeof a === "number" && typeof b === "number" && Number.isFinite(a) && Number.isFinite(b)) {
+    return Math.abs(a - b) < 1e-6;
+  }
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function matchedFrequencyPreset(useEffective = true) {
+  const presets = Array.isArray(data?.frequency_presets) ? data.frequency_presets : [];
+  if (!presets.length) return null;
+  const byPath = new Map((data?.fields || []).map((f) => [f.path, f]));
+  for (const preset of presets) {
+    const entries = Object.entries(preset.values || {});
+    if (!entries.length) continue;
+    const hit = entries.every(([path, expected]) => {
+      const actual = useEffective ? effectiveValue(path) : byPath.get(path)?.value;
+      return sameFieldValue(actual, expected);
+    });
+    if (hit) return preset;
+  }
+  return null;
+}
+
+function updatePresetBarState() {
+  const card = document.getElementById("sec-frequency-presets");
+  if (!card) return;
+  const savedMatch = matchedFrequencyPreset(false);
+  const effMatch = matchedFrequencyPreset(true);
+  const pill = card.querySelector(".preset-pill");
+  if (pill) {
+    const savedName = savedMatch ? savedMatch.label : "自定义";
+    const effName = effMatch ? effMatch.label : "自定义";
+    const changed = edits.size > 0 && effName !== savedName;
+    pill.textContent = changed ? `当前：${savedName} → 待应用：${effName}` : `当前：${effName}`;
+    pill.classList.toggle("pending", changed);
+  }
+  for (const btn of card.querySelectorAll(".preset-btn")) {
+    const isActive = Boolean(effMatch && btn.dataset.presetId === effMatch.id);
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
+    btn.disabled = loading;
+  }
+}
+
+function applyFrequencyPreset(preset) {
+  if (!data || !preset?.values) return;
+  const byPath = new Map(data.fields.map((f) => [f.path, f]));
+  let advCount = 0;
+  let totalChanged = 0;
+  for (const [path, val] of Object.entries(preset.values)) {
+    const field = byPath.get(path);
+    if (!field) continue;
+    if (sameFieldValue(val, field.value)) {
+      edits.delete(path);
+    } else {
+      edits.set(path, { value: val, raw: formatForWidget(field, val) });
+      totalChanged += 1;
+      if (field.page === "advanced") advCount += 1;
+    }
+  }
+  render();
+  if (totalChanged === 0) {
+    notice(`当前配置已与「${preset.label}」档位一致，无需修改。`);
+  } else {
+    const advHint = advCount > 0 ? `（含高级设置 ${advCount} 项）` : "";
+    notice(`已填入「${preset.label}」频度预设，待保存 ${totalChanged} 项${advHint}；可先检查或微调下方参数，再点右上角「保存并应用」生效。`);
+  }
+}
+
+function buildPresetCard() {
+  const presets = Array.isArray(data?.frequency_presets) ? data.frequency_presets : [];
+  if (!presets.length) return null;
+
+  const card = el("section", undefined, "card preset-card");
+  card.id = "sec-frequency-presets";
+
+  const head = el("div", undefined, "card-head");
+  const headRow = el("div", undefined, "preset-head-row");
+  headRow.append(el("h2", "互动频度快捷档位"), el("span", "", "preset-pill"));
+  head.append(
+    headRow,
+    el(
+      "p",
+      "一键填入插话概率、连续回复、注意力、冷场主动与密度/戳一戳参数（不改动群白名单、唤醒词、模型与双机防接龙护栏）；点击后可预览或微调下方字段，再点「保存并应用」生效。"
+    )
+  );
+
+  const grid = el("div", undefined, "preset-grid");
+  for (const preset of presets) {
+    const btn = el("button", undefined, "preset-btn");
+    btn.type = "button";
+    btn.dataset.presetId = preset.id;
+    btn.append(
+      el("span", preset.label, "preset-title"),
+      el("span", preset.stats || "", "preset-stats"),
+      el("span", preset.summary || "", "preset-desc")
+    );
+    btn.addEventListener("click", () => applyFrequencyPreset(preset));
+    grid.append(btn);
+  }
+
+  card.append(head, grid);
+  return card;
+}
+
 function updateBadgesAndButtons() {
   const dirtyByPage = { basic: 0, advanced: 0 };
   for (const path of edits.keys()) {
@@ -175,6 +281,7 @@ function updateDependencies() {
     }
   }
   updateBadgesAndButtons();
+  updatePresetBarState();
 }
 
 function buildWakeWordsEditor(field, initialRows, commit) {
@@ -267,7 +374,7 @@ function buildControl(field, inputId) {
     try {
       const decoded = decodeWidget(field, rawValue);
       if (inputEl) inputEl.removeAttribute("aria-invalid");
-      if (JSON.stringify(decoded) === JSON.stringify(field.value)) {
+      if (sameFieldValue(decoded, field.value)) {
         edits.delete(field.path);
       } else {
         edits.set(field.path, { value: decoded, raw: rawValue });
@@ -484,6 +591,21 @@ function render() {
   const tocNodes = [];
   const cardNodes = [];
   let fieldIndex = 0;
+
+  if (currentPage === "basic") {
+    const presetCard = buildPresetCard();
+    if (presetCard) {
+      const tocPreset = el("button", undefined, "toc-link");
+      tocPreset.type = "button";
+      tocPreset.append(el("span", "互动频度快捷档位"), el("span", `${data.frequency_presets.length} 档`, "toc-count"));
+      tocPreset.addEventListener("click", () => {
+        const target = document.getElementById("sec-frequency-presets");
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      tocNodes.push(tocPreset);
+      cardNodes.push(presetCard);
+    }
+  }
 
   for (const [secName, items] of grouped.entries()) {
     if (!items.length) continue;

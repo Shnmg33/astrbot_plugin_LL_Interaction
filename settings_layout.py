@@ -1,4 +1,4 @@
-"""互动中枢 v1.0.1 双页（基础设置 / 高级设置）布局、白话文案、友好控件与关联校验规则。"""
+"""互动中枢 v1.1.0 双页（基础设置 / 高级设置）布局、白话文案、友好控件与关联校验规则。"""
 import re
 
 from .config_ui import is_removed_key
@@ -308,9 +308,9 @@ LABELS = {
     "enable_typo_generator": "偶尔打错字更像真人",
     "calendar_integration.respect_availability": "主动消息遵守作息与免打扰",
     "enable_debug_log": "输出详细调试日志",
-    "plugin_gcp_reset_here_allowed_user_ids": "「/中枢 重置本群」额外授权 QQ",
-    "plugin_gcp_reset_allowed_user_ids": "「/中枢 重置全部」额外授权 QQ",
-    "gcp_clear_image_cache_allowed_user_ids": "「/中枢 清图缓存」额外授权 QQ",
+    "plugin_gcp_reset_here_allowed_user_ids": "「/互动 重置本群」额外授权 QQ",
+    "plugin_gcp_reset_allowed_user_ids": "「/互动 重置全部」额外授权 QQ",
+    "gcp_clear_image_cache_allowed_user_ids": "「/互动 清图缓存」额外授权 QQ",
 }
 
 NOTES = {

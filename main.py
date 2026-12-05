@@ -279,11 +279,11 @@ from .utils.content_filter import ContentFilterManager  # 🆕 v1.2.0: AI回复�
 
 
 @register(
-    "astrbot_plugin_group_chat_plus",
+    "astrbot_plugin_LL_Interaction",
     "Shnmg33",
     "互动中枢：群聊读空气、唤醒词、群冷场主动找话题、戳一戳互动、多机器人对话协调与会话闭嘴休眠控制",
-    "v1.0.1",
-    "",
+    "v1.1.0",
+    "https://github.com/Shnmg33/astrbot_plugin_LL_Interaction",
 )
 class ChatPlus(Star):
     """
@@ -853,7 +853,7 @@ class ChatPlus(Star):
             # 跳过本插件自己的 handler
             if (
                 handler.handler_module_path
-                and "astrbot_plugin_group_chat_plus" in handler.handler_module_path
+                and "astrbot_plugin_LL_Interaction" in handler.handler_module_path
             ):
                 continue
             if (
@@ -4196,7 +4196,7 @@ class ChatPlus(Star):
         }
         return _jwt.encode(payload, jwt_secret, algorithm="HS256")
 
-    # [v0.5.1] 原 /gcp_reset、/gcp_reset_here、/gcp_clear_image_cache 已移除，收拢至 /中枢 子命令（仅管理员/白名单，免重启生效）
+    # [v1.1.0] 原 /gcp_reset、/gcp_reset_here、/gcp_clear_image_cache 已移除，收拢至 /互动 子命令（仅管理员/白名单，免重启生效）
 
     async def _reset_session_data(self, event: AstrMessageEvent) -> None:
         """
@@ -14096,7 +14096,7 @@ class ChatPlus(Star):
         bd = getattr(self, "_bot_dialogue_settings", None)
         if bd is not None:
             logger.info(
-                "[互动中枢] v1.0.1 多机器人协调已就绪 | enabled=%s | peer_bots=%d | private=%s | group=%s | debounce=%.1fs | priority=%d",
+                "[互动中枢] v1.1.0 多机器人协调已就绪 | enabled=%s | peer_bots=%d | private=%s | group=%s | debounce=%.1fs | priority=%d",
                 bd.enabled,
                 len(bd.peer_bot_ids),
                 bd.enable_private,
@@ -14106,7 +14106,7 @@ class ChatPlus(Star):
             )
         if shutup_ctrl is not None:
             logger.info(
-                "[互动中枢] v1.0.1 会话闭嘴/休眠控制已就绪 | require_admin=%s | group_card=%s | priority=%d",
+                "[互动中枢] v1.1.0 会话闭嘴/休眠控制已就绪 | require_admin=%s | group_card=%s | priority=%d",
                 shutup_ctrl.settings.require_admin,
                 shutup_ctrl.settings.group_card_enabled,
                 shutup_ctrl.settings.priority,
@@ -14151,19 +14151,84 @@ class ChatPlus(Star):
             return False, 0, 0
         return mgr.cancel(group_id)
 
-    @filter.command('中枢', alias={'互动中枢'})
-    async def hub_status_command(self, event: AstrMessageEvent, action: str = '状态'):
+    async def _apply_frequency_preset_command(self, target_name: str) -> str:
+        """管理员通过 /互动 频度 <档位> 切换互动频度并免重启生效（带冲突校验与失败回滚）。"""
+        from .config_ui import get_path, set_path, sync_groups
+        from .settings_layout import conflicts
+        from .settings_page import NAME as HUB_PLUGIN_NAME, SAVE_LOCK, read_effective
+        from .utils.frequency_presets import (
+            FREQUENCY_PRESETS,
+            find_frequency_preset,
+            format_frequency_summary,
+            match_frequency_preset,
+        )
+
+        preset = find_frequency_preset(target_name)
+        if preset is None:
+            choices = "｜".join(f"{p['short']}({p['label']})" for p in FREQUENCY_PRESETS)
+            return f"【互动中枢】未识别的频度档位：{target_name}。\n可选档位：{choices}\n用法：/互动 频度 [潜水|安静|活跃|话痨]"
+
+        async with SAVE_LOCK:
+            plugin_cfg = getattr(self, "_plugin_config", None)
+            current = read_effective(self.config, plugin_config=plugin_cfg)
+            old_matched = match_frequency_preset(current)
+            old_label = old_matched["label"] if old_matched else "自定义"
+
+            if preset["values"].get("enable_proactive_chat") and not current.get("enable_group_chat", True):
+                return "【互动中枢】当前已关闭「群聊读空气」，无法直接切至开启群冷场主动说话的档位；请先在设置页启用群聊读空气。"
+
+            candidate = copy.deepcopy(current)
+            for path, val in preset["values"].items():
+                set_path(candidate, path, val)
+            changed = {k for k in preset["values"] if get_path(current, k) != get_path(candidate, k)}
+            try:
+                conflicts(lambda p: get_path(candidate, p), changed)
+                sync_groups(candidate)
+            except (ValueError, TypeError) as exc:
+                return f"【互动中枢】切换频度失败：{exc}"
+
+            if candidate == current:
+                return f"【互动中枢】当前互动频度已是「{preset['label']}」，无需修改。\n{format_frequency_summary(current)}"
+
+            manager = getattr(self.context, "_star_manager", None)
+            if manager is None:
+                return "【互动中枢】AstrBot 插件管理器当前不可用，未能应用修改。"
+
+            try:
+                self.config.save_config(candidate)
+                ok, _ = await manager.reload(HUB_PLUGIN_NAME)
+                if not ok:
+                    raise RuntimeError("reload rejected")
+            except Exception as exc:
+                logger.error("[互动中枢] 快捷切换频度重载失败：%s", type(exc).__name__)
+                try:
+                    self.config.save_config(current)
+                    await manager.reload(HUB_PLUGIN_NAME)
+                except Exception:
+                    pass
+                return "【互动中枢】切换频度后重载失败，已自动恢复原配置，请检查后台日志。"
+
+            return (
+                f"【互动中枢】已切换互动频度：{old_label} → {preset['label']}（免重启已生效）\n"
+                f"{format_frequency_summary(candidate)}\n"
+                f"说明：{preset['summary']}"
+            )
+
+    @filter.command('互动', alias={'互动中枢'})
+    async def hub_status_command(self, event: AstrMessageEvent, action: str = '状态', arg: str = ''):
         event.stop_event()
         act = (action or '状态').strip().lower()
+        sub = (arg or '').strip()
 
         if act in ('帮助', 'help'):
             yield event.plain_result(
-                '【互动中枢 v1.0.1 指令一览】\n'
-                '1. 中枢与维护（带 /）：\n'
-                '  · /中枢（或 /互动中枢）：查看状态总览\n'
-                '  · /中枢 重置本群：清本群读空气缓存与截止点（仅管理员，免重启）\n'
-                '  · /中枢 重置全部：清全部群缓存与状态（仅管理员，免重启）\n'
-                '  · /中枢 清图缓存：清群聊识图描述缓存（仅管理员，免重启）\n'
+                '【互动中枢 v1.1.0 指令一览】\n'
+                '1. 互动中枢与维护（带 /）：\n'
+                '  · /互动（或 /互动中枢）：查看状态总览与当前频度档位\n'
+                '  · /互动 频度 [潜水|安静|活跃|话痨]：查看或切换互动频度（切换仅管理员）\n'
+                '  · /互动 重置本群：清本群读空气缓存与截止点（仅管理员，免重启）\n'
+                '  · /互动 重置全部：清全部群缓存与状态（仅管理员，免重启）\n'
+                '  · /互动 清图缓存：清群聊识图描述缓存（仅管理员，免重启）\n'
                 '  · /botchat（或 /双机对话）[状态|重置|暂停|恢复]（仅管理员）\n'
                 '2. 会话闭嘴与休眠（直接发或带 /）：\n'
                 '  · 闭嘴 [时长] / 说话｜睡觉 [时长] / 醒醒\n'
@@ -14172,6 +14237,29 @@ class ChatPlus(Star):
                 '4. 戳一戳互动（带 /）：\n'
                 '  · /戳 [@某人]｜/戳我｜/戳全体成员（仅管理员）｜/停戳（或 /别戳了）'
             )
+            return
+
+        if act in ('频度', '频率', '档位', 'freq', 'preset'):
+            from .settings_page import read_effective
+            from .utils.frequency_presets import FREQUENCY_PRESETS, format_frequency_summary
+
+            if not sub:
+                current = read_effective(self.config, plugin_config=getattr(self, '_plugin_config', None))
+                lines = [
+                    '【互动中枢 · 互动频度】',
+                    '当前档位：' + format_frequency_summary(current),
+                    '可选快捷档位（管理员发送 /互动 频度 <档位> 切换）：',
+                ]
+                for p in FREQUENCY_PRESETS:
+                    lines.append(f"  · {p['short']}（{p['label']}）：{p['stats']} — {p['summary']}")
+                yield event.plain_result('\n'.join(lines))
+                return
+
+            if not event.is_admin():
+                yield event.plain_result('【互动中枢】权限不足：只有 AstrBot 管理员可以切换互动频度。')
+                return
+            reply = await self._apply_frequency_preset_command(sub)
+            yield event.plain_result(reply)
             return
 
         if act in ('重置本群', 'reset_here'):
@@ -14219,8 +14307,10 @@ class ChatPlus(Star):
             return
 
         if act not in ('状态', 'status'):
-            yield event.plain_result('未知子命令。可用：/中枢 [状态|帮助|重置本群|重置全部|清图缓存]；详细参数请在「互动中枢 → 设置」中调整。')
+            yield event.plain_result('未知子命令。可用：/互动 [状态|帮助|频度|重置本群|重置全部|清图缓存]；详细参数请在「互动中枢 → 设置」中调整。')
             return
+
+        from .utils.frequency_presets import format_frequency_summary
 
         gp = getattr(self, 'poke_gameplay_settings', None)
         poke_on = bool(gp and gp.enabled)
@@ -14239,7 +14329,8 @@ class ChatPlus(Star):
             if rows:
                 bd_detail = '｜本会话活跃 ' + str(len(rows)) + ' 路'
         yield event.plain_result(
-            '互动中枢（v1.0.1）\n'
+            '互动中枢（v1.1.0）\n'
+            + '互动频度档位：' + format_frequency_summary(self.config) + '\n'
             + '当前会话闭嘴/休眠：' + shutup_state + '\n'
             + '群聊读空气：' + ('开启' if self.enable_group_chat else '关闭')
             + ('（群友连发等待：开启）' if self.enable_group_wait_window else '') + '\n'
@@ -14247,7 +14338,7 @@ class ChatPlus(Star):
             + '群冷场主动找话题：' + ('开启' if self.proactive_enabled else '关闭') + '\n'
             + '戳一戳互动玩法：' + ('开启' if poke_on else '关闭') + '\n'
             + '多机器人协同与私聊防抖：' + ('开启' if bd_on else '关闭') + f'（对端 {peer_cnt} 个{bd_detail}）\n'
-            + '常用指令：/中枢 帮助、/botchat、闭嘴/说话/睡觉/醒醒、/戳、/戳我、/停戳。\n'
+            + '常用指令：/互动 帮助、/互动 频度、/botchat、闭嘴/说话/睡觉/醒醒、/戳、/戳我、/停戳。\n'
             + '可在 AstrBot 插件设置页的「基础设置 / 高级设置」中随时调整。'
         )
     # === POKE_GAMEPLAY_METHODS_V1 ===
@@ -14922,7 +15013,7 @@ class ChatPlus(Star):
         for prefix in prefixes:
             if isinstance(prefix, str) and prefix and text.startswith(prefix):
                 body = text[len(prefix) :].strip()
-                if body.startswith(("botchat", "双机对话", "中枢", "互动中枢", "停戳", "别戳了", "闭嘴", "说话", "睡觉", "醒醒", "休眠", "醒来")):
+                if body.startswith(("botchat", "双机对话", "互动", "互动中枢", "停戳", "别戳了", "闭嘴", "说话", "睡觉", "醒醒", "休眠", "醒来")):
                     return True
         return False
 

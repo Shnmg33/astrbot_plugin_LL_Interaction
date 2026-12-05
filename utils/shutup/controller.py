@@ -13,7 +13,7 @@ from .settings import ShutupSettings
 from .state import State, human, parse_duration, render
 from .tiers import canonical
 
-PLUGIN_NAME = "astrbot_plugin_group_chat_plus"
+PLUGIN_NAME = "astrbot_plugin_LL_Interaction"
 ACTIONS = {
     "mute": ("mute", True),
     "unmute": ("mute", False),

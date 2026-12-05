@@ -3,7 +3,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
-NAME = "astrbot_plugin_group_chat_plus"
+NAME = "astrbot_plugin_LL_Interaction"
 LIFE_CORE = "astrbot_plugin_life_core"
 CALENDAR = "astrbot_plugin_lingxi_schedule"
 DEFAULTS = {"respect_availability": True}
