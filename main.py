@@ -282,7 +282,7 @@ from .utils.content_filter import ContentFilterManager  # 🆕 v1.2.0: AI回复�
     "astrbot_plugin_LL_Interaction",
     "Shnmg33",
     "互动中枢：群聊读空气、唤醒词、群冷场主动找话题、戳一戳互动、多机器人对话协调与会话闭嘴休眠控制",
-    "v1.1.0",
+    "v1.1.1",
     "https://github.com/Shnmg33/astrbot_plugin_LL_Interaction",
 )
 class ChatPlus(Star):
@@ -14096,7 +14096,7 @@ class ChatPlus(Star):
         bd = getattr(self, "_bot_dialogue_settings", None)
         if bd is not None:
             logger.info(
-                "[互动中枢] v1.1.0 多机器人协调已就绪 | enabled=%s | peer_bots=%d | private=%s | group=%s | debounce=%.1fs | priority=%d",
+                "[互动中枢] v1.1.1 多机器人协调已就绪 | enabled=%s | peer_bots=%d | private=%s | group=%s | debounce=%.1fs | priority=%d",
                 bd.enabled,
                 len(bd.peer_bot_ids),
                 bd.enable_private,
@@ -14106,7 +14106,7 @@ class ChatPlus(Star):
             )
         if shutup_ctrl is not None:
             logger.info(
-                "[互动中枢] v1.1.0 会话闭嘴/休眠控制已就绪 | require_admin=%s | group_card=%s | priority=%d",
+                "[互动中枢] v1.1.1 会话闭嘴/休眠控制已就绪 | require_admin=%s | group_card=%s | priority=%d",
                 shutup_ctrl.settings.require_admin,
                 shutup_ctrl.settings.group_card_enabled,
                 shutup_ctrl.settings.priority,
@@ -14222,7 +14222,7 @@ class ChatPlus(Star):
 
         if act in ('帮助', 'help'):
             yield event.plain_result(
-                '【互动中枢 v1.1.0 指令一览】\n'
+                '【互动中枢 v1.1.1 指令一览】\n'
                 '1. 互动中枢与维护（带 /）：\n'
                 '  · /互动（或 /互动中枢）：查看状态总览与当前频度档位\n'
                 '  · /互动 频度 [潜水|安静|活跃|话痨]：查看或切换互动频度（切换仅管理员）\n'
@@ -14329,7 +14329,7 @@ class ChatPlus(Star):
             if rows:
                 bd_detail = '｜本会话活跃 ' + str(len(rows)) + ' 路'
         yield event.plain_result(
-            '互动中枢（v1.1.0）\n'
+            '互动中枢（v1.1.1）\n'
             + '互动频度档位：' + format_frequency_summary(self.config) + '\n'
             + '当前会话闭嘴/休眠：' + shutup_state + '\n'
             + '群聊读空气：' + ('开启' if self.enable_group_chat else '关闭')

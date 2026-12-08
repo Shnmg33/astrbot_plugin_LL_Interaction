@@ -2,7 +2,7 @@
   <img src="./logo.png" width="180" alt="互动中枢" />
   <h1>互动中枢（astrbot_plugin_LL_Interaction）</h1>
   <p>面向 AstrBot（v4.29+ / aiocqhttp）的一体化群聊与多机器人互动中枢插件</p>
-  <p><b>v1.1.0 正式版</b></p>
+  <p><b>v1.1.1 正式版</b></p>
 </div>
 
 ---

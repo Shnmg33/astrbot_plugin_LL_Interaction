@@ -1,6 +1,7 @@
 """连接 Life Mesh 生命中枢（优先）与旧版泠汐日程表（回退），统一仲裁读空气与群主动发言。"""
 import asyncio
 from dataclasses import dataclass, field
+import math
 from typing import Any
 
 NAME = "astrbot_plugin_LL_Interaction"
@@ -53,6 +54,19 @@ def _resolve_life_core(core_plugin):
     return getattr(core_plugin, "runtime", None) or getattr(core_plugin, "core", None)
 
 
+def _coerce_score(value: Any, default: float = 80.0) -> float:
+    """将精力/社交电量转为有限浮点数；保留 0/0.0，仅在缺失、空值、布尔或非有限值时回退默认值。"""
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, str) and not value.strip():
+        return default
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
+
+
 def connection_status(context) -> tuple[bool, str]:
     """返回 (是否已接入作息/日程系统, 中文来源说明)。"""
     core_plugin = plugin_instance(context, LIFE_CORE)
@@ -102,8 +116,8 @@ def _life_core_state(context, scope: str, account: str = ""):
                 elif ns == "mood" and k == "current":
                     ctx["mood"] = pl
                     if allow and is_group:
-                        energy = float(pl.get("energy", 80) or 80)
-                        soc = float(pl.get("social_battery", 80) or 80)
+                        energy = _coerce_score(pl.get("energy"), 80.0)
+                        soc = _coerce_score(pl.get("social_battery"), 80.0)
                         if energy < 16.0 or soc < 18.0:
                             allow = False
                             reason = "low_energy_or_social_battery"
