@@ -87,14 +87,20 @@ class ShutupController:
         return None
 
     async def allowed(self, event) -> bool:
-        from astrbot.core.star.session_plugin_manager import SessionPluginManager
-
         cfg = self.context.get_config(umo=event.unified_msg_origin)
         plugins = cfg.get("plugin_set", ["*"])
         if "*" not in plugins and PLUGIN_NAME not in plugins:
             return False
-        if not await SessionPluginManager.is_plugin_enabled_for_session(event.unified_msg_origin, PLUGIN_NAME):
+        disabled = cfg.get("disabled_plugins", []) if hasattr(cfg, "get") else []
+        if isinstance(disabled, (list, tuple, set)) and PLUGIN_NAME in disabled:
             return False
+        try:
+            from astrbot.core.star.session_plugin_manager import SessionPluginManager
+        except ImportError:
+            SessionPluginManager = None
+        if SessionPluginManager is not None:
+            if not await SessionPluginManager.is_plugin_enabled_for_session(event.unified_msg_origin, PLUGIN_NAME):
+                return False
         if str(event.get_self_id()) == str(event.get_sender_id()):
             return False
         settings = cfg.get("platform_settings", {})

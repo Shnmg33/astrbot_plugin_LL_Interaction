@@ -415,7 +415,10 @@ class RuntimeGuards:
         return action.startswith(("send_", "upload_group_file", "upload_private_file"))
 
     def install_tools(self) -> None:
-        from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
+        try:
+            from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+        except ImportError:
+            from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
 
         original = FunctionToolExecutor.execute
 

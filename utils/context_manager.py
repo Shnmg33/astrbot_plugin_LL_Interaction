@@ -2644,17 +2644,24 @@ class ContextManager:
                 logger.info(f"[官方保存] 当前对话有 {len(history_list)} 条历史消息")
 
             # 6. 添加用户消息和AI回复
-            history_list.append({"role": "user", "content": user_message})
-            history_list.append({"role": "assistant", "content": bot_message})
+            new_entries = [
+                {"role": "user", "content": user_message},
+                {"role": "assistant", "content": bot_message},
+            ]
+            history_list.extend(new_entries)
 
             if DEBUG_MODE:
                 logger.info(
                     f"[官方保存] 准备保存，新增2条消息，总计 {len(history_list)} 条"
                 )
 
-            # 7. 使用官方API保存（参考旧插件的成功方法）
+            # 7. 使用官方API保存（支持 AstrBot 4.30+ 乐观锁冲突自动重载合并重试）
             success = await ContextManager._try_official_save(
-                cm, unified_msg_origin, curr_cid, history_list
+                cm,
+                unified_msg_origin,
+                curr_cid,
+                history_list,
+                new_entries=new_entries,
             )
 
             if success:
@@ -2671,20 +2678,71 @@ class ContextManager:
             return False
 
     @staticmethod
+    def _is_conversation_conflict(exc: BaseException) -> bool:
+        name = type(exc).__name__
+        if name == "ConversationConflictError":
+            return True
+        msg = str(exc or "").lower()
+        return "conversation changed" in msg or "reload before committing" in msg
+
+    @staticmethod
+    def _extract_history_from_conversation(conv) -> list:
+        if conv is None:
+            return []
+        content = getattr(conv, "content", None)
+        if isinstance(content, list):
+            return list(content)
+        raw_hist = getattr(conv, "history", None)
+        if isinstance(raw_hist, list):
+            return list(raw_hist)
+        if isinstance(raw_hist, str) and raw_hist.strip():
+            try:
+                parsed = json.loads(raw_hist)
+                if isinstance(parsed, list):
+                    return parsed
+            except Exception:
+                pass
+        return []
+
+    @staticmethod
+    def _merge_history_on_conflict(
+        latest_history: list,
+        candidate_history: list,
+        new_entries: list | None = None,
+        max_len: int = 150,
+    ) -> list:
+        def _sig(item) -> str:
+            try:
+                return json.dumps(item, sort_keys=True, ensure_ascii=False)
+            except Exception:
+                return repr(item)
+
+        recent_sigs = {_sig(item) for item in latest_history[-30:]}
+        if new_entries is not None:
+            delta = [item for item in new_entries if _sig(item) not in recent_sigs]
+        else:
+            # 未显式传入 new_entries 时，找到 candidate 尾部尚未落库的新消息
+            delta = []
+            for item in reversed(candidate_history):
+                if _sig(item) in recent_sigs:
+                    break
+                delta.append(item)
+            delta.reverse()
+        merged = list(latest_history) + delta
+        if max_len > 0 and len(merged) > max_len:
+            merged = merged[-max_len:]
+        return merged
+
+    @staticmethod
     async def _try_official_save(
-        cm, unified_msg_origin: str, conversation_id: str, history_list: list
+        cm,
+        unified_msg_origin: str,
+        conversation_id: str,
+        history_list: list,
+        new_entries: list | None = None,
     ) -> bool:
         """
-        尝试多种方法保存到官方对话管理器
-
-        Args:
-            cm: conversation_manager对象
-            unified_msg_origin: 会话来源标识
-            conversation_id: 对话ID
-            history_list: 历史消息列表
-
-        Returns:
-            是否成功
+        尝试多种方法保存到官方对话管理器（支持 AstrBot 4.30+ 乐观锁冲突重载合并重试）
         """
         try:
             # 扩展的方法列表（完全按照旧插件）
@@ -2721,22 +2779,26 @@ class ContextManager:
             except Exception as e:
                 logger.warning(f"[官方保存] 记录CM信息失败: {e}")
 
-            # 优先尝试以列表直接保存（按照旧插件的方式）
+            # 优先尝试以列表直接保存；遇到 AstrBot 4.30+ 乐观锁冲突时重载最新会话合并并重试
             for m in methods:
-                if hasattr(cm, m):
-                    # 尝试位置参数+列表
+                if not hasattr(cm, m):
+                    continue
+                fn = getattr(cm, m)
+                payload = list(history_list)
+                try_string_fallback = False
+
+                for attempt in range(4):
                     try:
                         if DEBUG_MODE:
                             logger.info(
-                                f"[官方保存] >>> 尝试 {m} 使用列表参数，历史长度={len(history_list)}"
+                                f"[官方保存] >>> 尝试 {m} 使用列表参数，历史长度={len(payload)} (attempt={attempt + 1})"
                             )
-                        await getattr(cm, m)(
-                            unified_msg_origin, conversation_id, history_list
+                        await fn(unified_msg_origin, conversation_id, payload)
+                        logger.info(
+                            f"✅ [官方保存] {m} 成功（列表"
+                            + (f"，并发重试第 {attempt} 次" if attempt > 0 else "")
+                            + "）"
                         )
-
-                        logger.info(f"✅ [官方保存] {m} 成功（列表）")
-
-                        # 验证是否真的保存成功
                         try:
                             verification = await cm.get_conversation(
                                 unified_msg_origin, conversation_id
@@ -2752,26 +2814,47 @@ class ContextManager:
                                 )
                         except Exception as ve:
                             logger.warning(f"[官方保存] 验证检查失败: {ve}")
-
                         return True
                     except TypeError as te:
-                        # 参数类型不匹配，尝试字符串格式
+                        # 仅参数签名/类型不匹配时才尝试旧版字符串参数
                         if DEBUG_MODE:
                             logger.info(f"[官方保存] {m} 列表参数类型不匹配: {te}")
+                        try_string_fallback = True
+                        break
                     except Exception as e:
+                        if ContextManager._is_conversation_conflict(e) and attempt < 3:
+                            logger.info(
+                                f"[官方保存] {m} 检测到并发冲突，重载最新会话后重试 ({attempt + 1}/3): {e}"
+                            )
+                            await asyncio.sleep(0.05 * (attempt + 1))
+                            try:
+                                latest_conv = await cm.get_conversation(
+                                    unified_msg_origin, conversation_id
+                                )
+                                latest_list = ContextManager._extract_history_from_conversation(
+                                    latest_conv
+                                )
+                                payload = ContextManager._merge_history_on_conflict(
+                                    latest_list,
+                                    history_list,
+                                    new_entries=new_entries,
+                                )
+                                continue
+                            except Exception as reload_err:
+                                logger.warning(
+                                    f"[官方保存] 冲突后重载最新会话失败: {reload_err}"
+                                )
                         logger.warning(f"[官方保存] {m}（列表）失败: {e}")
+                        break
 
-                    # 尝试字符串格式
+                if try_string_fallback:
                     try:
-                        history_str = json.dumps(history_list, ensure_ascii=False)
+                        history_str = json.dumps(payload, ensure_ascii=False)
                         if DEBUG_MODE:
                             logger.info(
                                 f"[官方保存] >>> 尝试 {m} 使用字符串参数，长度={len(history_str)}"
                             )
-                        await getattr(cm, m)(
-                            unified_msg_origin, conversation_id, history_str
-                        )
-
+                        await fn(unified_msg_origin, conversation_id, history_str)
                         logger.info(f"✅ [官方保存] {m} 成功（字符串）")
                         return True
                     except Exception as e2:

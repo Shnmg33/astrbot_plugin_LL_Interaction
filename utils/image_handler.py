@@ -452,9 +452,9 @@ class ImageHandler:
                     text_parts.append(formatted)
 
         result = "".join(text_parts).strip()
-        if not result:
-            logger.warning(
-                f"[图片处理] _extract_text_only 提取到空文本！text_parts={text_parts[:5]}"
+        if not result and DEBUG_MODE:
+            logger.debug(
+                f"[图片处理] _extract_text_only 未提取到文本内容（如纯戳一戳或纯图片）: text_parts={text_parts[:5]}"
             )
         return result
 

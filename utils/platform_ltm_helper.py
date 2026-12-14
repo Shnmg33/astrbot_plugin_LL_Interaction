@@ -108,11 +108,19 @@ class PlatformLTMHelper:
 
             # 首次尝试（可能平台已经处理完成）
             result = PlatformLTMHelper._try_extract_caption(
-                ltm, umo, sender_name, original_text, msg_timestamp
+                ltm, umo, sender_name, original_text, msg_timestamp, event=event
             )
             if result[0]:
                 # 平台已处理完成，直接返回
                 return result
+
+            # 如果新版 GroupChatContext 已处理完此消息但记录中无图片描述（例如上游 VLM 失败），立即快速返回
+            if PlatformLTMHelper._check_platform_failed(
+                ltm, umo, sender_name, msg_timestamp, event=event
+            ):
+                if DEBUG_MODE:
+                    logger.info("[PlatformLTM] 检测到平台已完成记录但无图片描述，跳过等待")
+                return False, None
 
             # 如果 max_wait <= 0，不等待直接返回
             if max_wait <= 0 or max_retry_count <= 0:
@@ -123,7 +131,7 @@ class PlatformLTMHelper:
             # 检查是否需要等待（平台可能正在处理中）
             # 条件：会话存在 且 最后一条消息匹配当前发送者 但 还没有图片描述
             should_wait = PlatformLTMHelper._should_wait_for_platform(
-                ltm, umo, sender_name, original_text, msg_timestamp
+                ltm, umo, sender_name, original_text, msg_timestamp, event=event
             )
 
             if not should_wait:
@@ -138,10 +146,10 @@ class PlatformLTMHelper:
                     f"[PlatformLTM] 检测到平台可能正在处理图片，开始等待(最多{max_wait}秒)..."
                 )
 
-            # 🔧 优化：记录会话是否曾经存在，用于判断平台是否会处理这条消息
-            session_ever_existed = umo in ltm.session_chats and bool(
-                ltm.session_chats.get(umo)
-            )
+            chats_map = PlatformLTMHelper._get_session_chats_map(ltm)
+            is_modern_gcc = hasattr(ltm, "raw_records")
+            # 🔧 优化：记录会话是否曾经存在，用于判断旧版平台是否会处理这条消息
+            session_ever_existed = bool(chats_map and umo in chats_map and chats_map.get(umo))
 
             for retry in range(max_retry_count):
                 # 动态调整等待间隔（前几次更快）
@@ -152,7 +160,7 @@ class PlatformLTMHelper:
 
                 # 重新尝试提取
                 result = PlatformLTMHelper._try_extract_caption(
-                    ltm, umo, sender_name, original_text, msg_timestamp
+                    ltm, umo, sender_name, original_text, msg_timestamp, event=event
                 )
 
                 if result[0]:
@@ -161,19 +169,19 @@ class PlatformLTMHelper:
                         logger.info(f"[PlatformLTM] 第 {retry + 1} 次重试成功")
                     return result
 
-                # 检查是否平台处理失败（出现 [Image] 而非 [Image: xxx]）
+                # 检查是否平台处理失败（出现 [Image] 而非 [Image: xxx]，或新版已记录但无描述）
                 if PlatformLTMHelper._check_platform_failed(
-                    ltm, umo, sender_name, msg_timestamp
+                    ltm, umo, sender_name, msg_timestamp, event=event
                 ):
                     if DEBUG_MODE:
                         logger.info("[PlatformLTM] 检测到平台图片处理失败，停止等待")
                     return False, None
 
-                # 🔧 优化：如果会话从未存在，且已经等待了足够长时间（超过快速检查阶段），
-                # 说明平台 LTM 可能不会处理这条消息，提前退出
-                if not session_ever_existed and retry >= fast_check_count:
-                    current_session_exists = umo in ltm.session_chats and bool(
-                        ltm.session_chats.get(umo)
+                # 🔧 优化：旧版 LTM 在会话从未存在且超过快速检查阶段时提前退出；
+                # 新版 GroupChatContext 会在每次回复后清空 raw_records，故不因空队列在 100ms 误早退
+                if not is_modern_gcc and not session_ever_existed and retry >= fast_check_count:
+                    current_session_exists = bool(
+                        chats_map and umo in chats_map and chats_map.get(umo)
                     )
                     if not current_session_exists:
                         if DEBUG_MODE:
@@ -227,7 +235,7 @@ class PlatformLTMHelper:
             msg_timestamp = PlatformLTMHelper._get_message_timestamp(event)
 
             return PlatformLTMHelper._try_extract_caption(
-                ltm, umo, sender_name, original_text, msg_timestamp
+                ltm, umo, sender_name, original_text, msg_timestamp, event=event
             )
 
         except Exception as e:
@@ -283,37 +291,67 @@ class PlatformLTMHelper:
             return None
 
     @staticmethod
+    def _get_session_chats_map(ltm):
+        """兼容 AstrBot 4.30+ GroupChatContext.raw_records 与旧版 LTM.session_chats。"""
+        if ltm is None:
+            return None
+        raw_records = getattr(ltm, "raw_records", None)
+        if raw_records is not None:
+            return raw_records
+        return getattr(ltm, "session_chats", None)
+
+    @staticmethod
+    def _find_message_by_record_id(
+        ltm, umo: str, event: Optional[AstrMessageEvent]
+    ) -> Tuple[bool, Optional[str]]:
+        """新版 GroupChatContext 通过 event._group_context_record_id 精确反查当前消息记录。"""
+        if ltm is None or event is None or not hasattr(event, "get_extra"):
+            return False, None
+        record_id = event.get_extra("_group_context_record_id", None)
+        if not isinstance(record_id, str) or not record_id:
+            return False, None
+        record_ids_map = getattr(ltm, "_record_ids", None)
+        raw_records_map = getattr(ltm, "raw_records", None)
+        if not record_ids_map or not raw_records_map:
+            return True, None
+        rids = record_ids_map.get(umo)
+        recs = raw_records_map.get(umo)
+        if not rids or not recs:
+            return True, None
+        for rid, rec in zip(reversed(rids), reversed(recs)):
+            if rid == record_id:
+                return True, rec
+        return True, None
+
+    @staticmethod
     def _try_extract_caption(
         ltm,
         umo: str,
         sender_name: str,
         original_text: str,
         msg_timestamp: Optional[str] = None,
+        event: Optional[AstrMessageEvent] = None,
     ) -> Tuple[bool, Optional[str]]:
         """
-        尝试从 LTM 提取图片描述（内部方法）
-
-        Args:
-            ltm: LTM 实例
-            umo: 统一消息来源
-            sender_name: 发送者昵称
-            original_text: 原始消息文本
-            msg_timestamp: 消息时间戳（HH:MM:SS），用于精确匹配
-
-        Returns:
-            (是否成功, 处理后的文本)
+        尝试从 GroupChatContext 或旧版 LTM 提取图片描述（内部方法）
         """
         try:
-            if umo not in ltm.session_chats:
+            chats_map = PlatformLTMHelper._get_session_chats_map(ltm)
+            if not chats_map or umo not in chats_map:
                 return False, None
 
-            session_chats = ltm.session_chats[umo]
+            session_chats = chats_map[umo]
             if not session_chats:
                 return False, None
 
-            # 🔧 改进：使用 sender_name + timestamp + content 三重验证
-            # 确保即使同一秒内多条消息也能正确匹配
-            if msg_timestamp:
+            # 优先使用 AstrBot 4.30+ GroupChatContext 的精确 record_id 匹配
+            has_rid, matched_chat = PlatformLTMHelper._find_message_by_record_id(
+                ltm, umo, event
+            )
+            if has_rid:
+                if not matched_chat:
+                    return False, None
+            elif msg_timestamp:
                 matched_chat = PlatformLTMHelper._find_message_by_timestamp(
                     session_chats, sender_name, msg_timestamp, original_text
                 )
@@ -537,19 +575,19 @@ class PlatformLTMHelper:
         sender_name: str,
         original_text: str,
         msg_timestamp: Optional[str] = None,
+        event: Optional[AstrMessageEvent] = None,
     ) -> bool:
         """
         判断是否应该等待平台处理
-
-        条件：
-        1. 会话存在 且 最后一条消息是当前发送者的 且 消息中没有图片描述（可能正在处理）
-        2. 或者会话不存在/消息不存在（平台可能还没处理到，需要等待）
-
-        Returns:
-            是否应该等待
         """
         try:
-            if umo not in ltm.session_chats:
+            # 新版 GroupChatContext 若已写入 record_id，说明处理已结束，无需再等
+            has_rid, _ = PlatformLTMHelper._find_message_by_record_id(ltm, umo, event)
+            if has_rid:
+                return False
+
+            chats_map = PlatformLTMHelper._get_session_chats_map(ltm)
+            if chats_map is None or umo not in chats_map:
                 # 🔧 修复：会话不存在时，可能是平台 LTM 还没处理到，应该等待
                 if DEBUG_MODE:
                     logger.info(
@@ -557,7 +595,7 @@ class PlatformLTMHelper:
                     )
                 return True
 
-            session_chats = ltm.session_chats[umo]
+            session_chats = chats_map[umo]
             if not session_chats:
                 # 🔧 修复：会话为空时，可能是平台 LTM 还没处理到，应该等待
                 if DEBUG_MODE:
@@ -622,22 +660,29 @@ class PlatformLTMHelper:
 
     @staticmethod
     def _check_platform_failed(
-        ltm, umo: str, sender_name: str, msg_timestamp: Optional[str] = None
+        ltm,
+        umo: str,
+        sender_name: str,
+        msg_timestamp: Optional[str] = None,
+        event: Optional[AstrMessageEvent] = None,
     ) -> bool:
         """
-        检查平台是否处理失败
-
-        如果最后一条消息包含 [Image] 但不包含 [Image: xxx]，
-        说明平台处理失败了
-
-        Returns:
-            是否处理失败
+        检查平台是否处理失败：
+        - 新版 GroupChatContext：若 event 已携带 _group_context_record_id 且对应记录不含 [Image: ...]，说明处理已结束但未产出描述
+        - 旧版 LTM：若匹配记录包含 [Image] 但不包含 [Image: xxx]，说明处理失败
         """
         try:
-            if umo not in ltm.session_chats:
+            has_rid, rec_by_id = PlatformLTMHelper._find_message_by_record_id(ltm, umo, event)
+            if has_rid:
+                if rec_by_id is None:
+                    return True
+                return "[Image:" not in rec_by_id
+
+            chats_map = PlatformLTMHelper._get_session_chats_map(ltm)
+            if not chats_map or umo not in chats_map:
                 return False
 
-            session_chats = ltm.session_chats[umo]
+            session_chats = chats_map[umo]
             if not session_chats:
                 return False
 
@@ -694,77 +739,92 @@ class PlatformLTMHelper:
             return False
 
     @staticmethod
+    def _extract_ltm_from_star(star_inst):
+        """优先获取 AstrBot 4.30+ 内置 GroupChatContext，兼容回退旧版 LTM。"""
+        if star_inst is None:
+            return None
+        gcc = getattr(star_inst, "group_chat_context", None)
+        if gcc is not None:
+            return gcc
+        ltm = getattr(star_inst, "ltm", None)
+        if ltm is not None:
+            return ltm
+        return None
+
+    @staticmethod
     def _get_platform_ltm(context):
         """
-        获取平台的 LongTermMemory 实例
-
-        通过遍历已注册的 Star 插件来查找平台的 LTM
+        获取平台的群聊上下文/图片描述实例（优先 AstrBot 4.30+ group_chat_context，兼容旧版 ltm）
         """
         try:
             # 方法1: 通过 context.get_all_stars() 获取所有插件的 Metadata
-            # 然后从 star_cls 属性获取实际的插件实例
             if hasattr(context, "get_all_stars"):
                 star_metadatas = context.get_all_stars()
                 for star_md in star_metadatas:
-                    # star_cls 是插件的实际实例
-                    if star_md.star_cls is not None:
-                        star_inst = star_md.star_cls
-                        if hasattr(star_inst, "ltm") and star_inst.ltm is not None:
-                            if DEBUG_MODE:
-                                logger.info(
-                                    f"[PlatformLTM] 从插件 {star_md.name} 找到 LTM 实例"
-                                )
-                            return star_inst.ltm
+                    inst = PlatformLTMHelper._extract_ltm_from_star(
+                        getattr(star_md, "star_cls", None)
+                    )
+                    if inst is not None:
+                        if DEBUG_MODE:
+                            logger.info(
+                                f"[PlatformLTM] 从插件 {star_md.name} 找到群聊上下文实例 ({type(inst).__name__})"
+                            )
+                        return inst
 
             # 方法2: 尝试直接导入 star_registry（备用方案）
             try:
                 from astrbot.core.star.star import star_registry
 
                 for star_md in star_registry:
-                    if star_md.star_cls is not None:
-                        star_inst = star_md.star_cls
-                        if hasattr(star_inst, "ltm") and star_inst.ltm is not None:
-                            if DEBUG_MODE:
-                                logger.info(
-                                    f"[PlatformLTM] 从 star_registry 的插件 {star_md.name} 找到 LTM 实例"
-                                )
-                            return star_inst.ltm
+                    inst = PlatformLTMHelper._extract_ltm_from_star(
+                        getattr(star_md, "star_cls", None)
+                    )
+                    if inst is not None:
+                        if DEBUG_MODE:
+                            logger.info(
+                                f"[PlatformLTM] 从 star_registry 的插件 {star_md.name} 找到群聊上下文实例 ({type(inst).__name__})"
+                            )
+                        return inst
             except ImportError:
                 pass
 
             # 方法3: 尝试从 context 的 stars 中查找（兼容旧版本）
             if hasattr(context, "stars"):
                 for star in context.stars:
-                    if hasattr(star, "ltm") and star.ltm is not None:
-                        return star.ltm
+                    inst = PlatformLTMHelper._extract_ltm_from_star(star)
+                    if inst is not None:
+                        return inst
 
             # 方法4: 尝试从 star_manager 获取
             if hasattr(context, "star_manager"):
                 star_manager = context.star_manager
                 if hasattr(star_manager, "stars"):
                     for star in star_manager.stars:
-                        if hasattr(star, "ltm") and star.ltm is not None:
-                            return star.ltm
+                        inst = PlatformLTMHelper._extract_ltm_from_star(star)
+                        if inst is not None:
+                            return inst
 
             # 方法5: 尝试从 _stars 属性获取
             if hasattr(context, "_stars"):
                 for star in context._stars:
-                    if hasattr(star, "ltm") and star.ltm is not None:
-                        return star.ltm
+                    inst = PlatformLTMHelper._extract_ltm_from_star(star)
+                    if inst is not None:
+                        return inst
 
             # 方法6: 尝试从 _star_manager 获取
             if hasattr(context, "_star_manager") and context._star_manager:
                 star_manager = context._star_manager
                 if hasattr(star_manager, "star_insts"):
                     for star in star_manager.star_insts:
-                        if hasattr(star, "ltm") and star.ltm is not None:
-                            return star.ltm
+                        inst = PlatformLTMHelper._extract_ltm_from_star(star)
+                        if inst is not None:
+                            return inst
 
             return None
 
         except Exception as e:
             if DEBUG_MODE:
-                logger.info(f"[PlatformLTM] 获取 LTM 实例失败: {e}")
+                logger.info(f"[PlatformLTM] 获取平台群聊上下文实例失败: {e}")
             return None
 
     @staticmethod
